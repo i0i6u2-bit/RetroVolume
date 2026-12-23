@@ -16,7 +16,7 @@ import android.os.Looper
 import android.view.*
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.ceil
-import kotlin.math.pow
+import kotlin.math.log10
 
 class FloatingKnobService : Service() {
 
@@ -31,10 +31,6 @@ class FloatingKnobService : Service() {
     private var undockedX = 0
     private var isInternalVolumeChange = false
 
-    // Фиксированный диапазон в децибелах для идеально линейной на слух кривой (40 дБ)
-    private val minDb = -40f
-    private var lastAppliedSystemStep = -1
-
     private val dockRunnable = Runnable { dockToNearestEdge() }
 
     private val volumeReceiver = object : BroadcastReceiver() {
@@ -45,7 +41,6 @@ class FloatingKnobService : Service() {
                 if (streamType == AudioManager.STREAM_MUSIC && ::knobView.isInitialized) {
                     val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                     val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                    lastAppliedSystemStep = curVol
                     knobView.setProgress(curVol.toFloat() / maxVol)
                     dynamicsProcessing?.setInputGainAllChannelsTo(0f)
                 }
@@ -128,7 +123,6 @@ class FloatingKnobService : Service() {
         knobView = RetroKnobView(this)
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        lastAppliedSystemStep = curVol
         knobView.setProgress(curVol.toFloat() / maxVol)
 
         knobView.onVolumeChanged = { progress -> applySmoothVolume(progress) }
@@ -222,68 +216,23 @@ class FloatingKnobService : Service() {
     private fun applySmoothVolume(progress: Float) {
         isInternalVolumeChange = true
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-
         if (progress <= 0.005f) {
-            if (lastAppliedSystemStep != 0) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-                lastAppliedSystemStep = 0
-            }
-            dynamicsProcessing?.setInputGainAllChannelsTo(-60f)
-            handler.postDelayed({ isInternalVolumeChange = false }, 200)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            handler.postDelayed({ isInternalVolumeChange = false }, 150)
             return
         }
+        val exactStep = progress * maxVol
+        val targetSystemStep = ceil(exactStep).toInt().coerceIn(1, maxVol)
 
-        // Если DynamicsProcessing активен, удерживаем системный уровень на стабильном плато
-        // и меняем громкость строго плавной логарифмической кривой без переключений системных ступеней
-        if (dynamicsProcessing != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            // Используем 3 крупные зоны системной громкости вместо 15 дёрганых шагов:
-            // 0..33% -> 40% системной, 33..66% -> 70% системной, 66..100% -> 100% системной
-            val zone = when {
-                progress <= 0.34f -> 1
-                progress <= 0.68f -> 2
-                else -> 3
-            }
-
-            val zoneTopProgress = when (zone) {
-                1 -> 0.34f
-                2 -> 0.68f
-                else -> 1.0f
-            }
-
-            val targetSystemStep = when (zone) {
-                1 -> ceil(maxVol * 0.40f).toInt().coerceIn(1, maxVol)
-                2 -> ceil(maxVol * 0.70f).toInt().coerceIn(1, maxVol)
-                else -> maxVol
-            }
-
-            // Переводим положение ручки в децибелы по аудио-кривой (степень 1.6 для плавного старта)
-            val currentDb = minDb * (1f - progress).pow(1.6f)
-            val zoneTopDb = minDb * (1f - zoneTopProgress).pow(1.6f)
-
-            // Компенсируем разницу между текущей системной зоной и целевым уровнем в дБ
-            val gainDb = (currentDb - zoneTopDb).coerceIn(-45f, 0f)
-
-            // Сначала выставляем ослабление, и только потом переключаем системный шаг, чтобы не было пика
-            if (targetSystemStep > lastAppliedSystemStep) {
-                dynamicsProcessing?.setInputGainAllChannelsTo(gainDb)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetSystemStep, 0)
-                lastAppliedSystemStep = targetSystemStep
-            } else if (targetSystemStep < lastAppliedSystemStep) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetSystemStep, 0)
-                lastAppliedSystemStep = targetSystemStep
-                dynamicsProcessing?.setInputGainAllChannelsTo(gainDb)
-            } else {
-                dynamicsProcessing?.setInputGainAllChannelsTo(gainDb)
-            }
-        } else {
-            val targetSystemStep = ceil(progress * maxVol).toInt().coerceIn(1, maxVol)
-            if (targetSystemStep != lastAppliedSystemStep) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetSystemStep, 0)
-                lastAppliedSystemStep = targetSystemStep
-            }
+        if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != targetSystemStep) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetSystemStep, 0)
         }
 
-        handler.postDelayed({ isInternalVolumeChange = false }, 200)
+        val subStepRatio = exactStep / targetSystemStep
+        val gainDb = (20.0 * log10(subStepRatio.toDouble())).toFloat().coerceIn(-15f, 0f)
+        dynamicsProcessing?.setInputGainAllChannelsTo(gainDb)
+
+        handler.postDelayed({ isInternalVolumeChange = false }, 150)
     }
 
     override fun onDestroy() {
