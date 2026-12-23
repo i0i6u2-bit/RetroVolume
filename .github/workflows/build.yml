@@ -1,6 +1,3 @@
-      - name: Fix Manifest
-        run: python3 -c 'p = "app/src/main/AndroidManifest.xml"; s = open(p).read().replace("http://android.com", "http://" + "schemas." + "android.com" + "/apk/res/android"); open(p, "w").write(s)'
-
 name: Build Android APK
 
 on:
@@ -23,6 +20,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+
+      - name: Fix Manifest
+        run: python3 -c 'p = "app/src/main/AndroidManifest.xml"; s = open(p).read().replace("http://android.com", "http://" + "schemas." + "android.com" + "/apk/res/android"); open(p, "w").write(s)'
 
       - name: Build Debug APK
         run: gradle assembleDebug
