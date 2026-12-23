@@ -62,7 +62,7 @@ class FloatingKnobService : Service() {
     }
 
     private fun setupFloatingKnob() {
-        val sizePx = (160 * resources.displayMetrics.density).toInt()
+        val sizePx = (180 * resources.displayMetrics.density).toInt()
 
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -83,37 +83,12 @@ class FloatingKnobService : Service() {
         knobView.setProgress(curVol.toFloat() / maxVol)
 
         knobView.onVolumeChanged = { progress -> applySmoothVolume(progress) }
-
-        var initialX = 0
-        var initialY = 0
-        var initialTouchX = 0f
-        var initialTouchY = 0f
-        var lastClickTime = 0L
-
-        knobView.setOnTouchListener { _, event ->
-            when (event.action) {
-                MotionEvent.ACTION_DOWN -> {
-                    initialX = params.x
-                    initialY = params.y
-                    initialTouchX = event.rawX
-                    initialTouchY = event.rawY
-
-                    val now = System.currentTimeMillis()
-                    if (now - lastClickTime < 300) {
-                        stopSelf()
-                    }
-                    lastClickTime = now
-                    true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
-                    windowManager.updateViewLayout(knobView, params)
-                    true
-                }
-                else -> false
-            }
+        knobView.onMoveDelta = { dx, dy ->
+            params.x += dx
+            params.y += dy
+            windowManager.updateViewLayout(knobView, params)
         }
+        knobView.onDoubleTapCenter = { stopSelf() }
 
         windowManager.addView(knobView, params)
     }
