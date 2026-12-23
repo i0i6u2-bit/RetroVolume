@@ -83,7 +83,8 @@ class RetroKnobView @JvmOverloads constructor(
         paint.color = Color.parseColor("#66000000")
         canvas.drawCircle(cx, cy + 8f, skirtRadius, paint)
 
-        val knobRotation = -progress * 270f
+        // Вращение по часовой стрелке при увеличении громкости (progress 0 -> 1)
+        val knobRotation = progress * 270f
         canvas.save()
         canvas.rotate(knobRotation, cx, cy)
 
@@ -96,10 +97,12 @@ class RetroKnobView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, skirtRadius - 1.5f, paint)
         paint.style = Paint.Style.FILL
 
+        // Цифры от 1 до 10 против часовой стрелки, чтобы при повороте ручки по часовой
+        // к нижней точке (60°) последовательно подходили 1, 2, 3 ... 10
         numberPaint.textSize = skirtRadius * 0.17f
         val numberRadius = (skirtRadius + capRadius) * 0.51f
         for (i in 1..10) {
-            val deg = 60.0 + (i - 1) * 30.0
+            val deg = 60.0 - (i - 1) * 30.0
             val rad = Math.toRadians(deg)
             val nx = cx + (cos(rad) * numberRadius).toFloat()
             val ny = cy + (sin(rad) * numberRadius).toFloat()
