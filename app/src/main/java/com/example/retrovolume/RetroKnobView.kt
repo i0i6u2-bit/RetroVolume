@@ -12,14 +12,31 @@ class RetroKnobView @JvmOverloads constructor(
     context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    enum class Skin { FENDER, HIFI_2000 }
+
+    var currentSkin: Skin = Skin.FENDER
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var isDocked: Boolean = false
+        set(value) {
+            field = value
+            alpha = if (value) 0.55f else 1.0f
+            invalidate()
+        }
+
     var onVolumeChanged: ((Float) -> Unit)? = null
     var onMoveDelta: ((Int, Int) -> Unit)? = null
     var onDoubleTapCenter: (() -> Unit)? = null
+    var onInteraction: (() -> Unit)? = null
+    var onUndockRequest: (() -> Unit)? = null
 
     private var progress = 0.5f
     private var lastStep = 50
     private var lastAngle = 0f
-    private var mode = 0 // 1 = вращение, 2 = перетаскивание
+    private var mode = 0
 
     private var lastRawX = 0f
     private var lastRawY = 0f
@@ -36,26 +53,40 @@ class RetroKnobView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
         typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
     }
+    private val ledPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#00E5FF")
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeWidth = 3f
+        strokeCap = Paint.Cap.ROUND
+    }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (currentSkin == Skin.FENDER) {
+            drawFenderSkin(canvas)
+        } else {
+            drawHiFiSkin(canvas)
+        }
+    }
+
+    private fun drawFenderSkin(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
         val skirtRadius = min(cx, cy) * 0.92f
         val capRadius = skirtRadius * 0.62f
 
-        // Тень под ручкой
         paint.shader = null
         paint.style = Paint.Style.FILL
         paint.color = Color.parseColor("#66000000")
         canvas.drawCircle(cx, cy + 8f, skirtRadius, paint)
 
         val knobRotation = -progress * 270f
-
         canvas.save()
         canvas.rotate(knobRotation, cx, cy)
 
-        // Широкая чёрная юбка
         paint.color = Color.parseColor("#16171A")
         canvas.drawCircle(cx, cy, skirtRadius, paint)
 
@@ -65,7 +96,6 @@ class RetroKnobView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, skirtRadius - 1.5f, paint)
         paint.style = Paint.Style.FILL
 
-        // Цифры от 1 до 10
         numberPaint.textSize = skirtRadius * 0.17f
         val numberRadius = (skirtRadius + capRadius) * 0.51f
         for (i in 1..10) {
@@ -81,7 +111,6 @@ class RetroKnobView @JvmOverloads constructor(
             canvas.restore()
         }
 
-        // Ребристые зубцы по краю верхней шляпки
         val teethCount = 44
         val toothOuter = capRadius * 1.07f
         val toothInner = capRadius * 0.96f
@@ -105,7 +134,6 @@ class RetroKnobView @JvmOverloads constructor(
         canvas.drawPath(toothPath, paint)
         paint.shader = null
 
-        // Верхняя матовая крышка
         paint.color = Color.parseColor("#1C1D21")
         canvas.drawCircle(cx, cy, capRadius * 0.95f, paint)
 
@@ -115,7 +143,7 @@ class RetroKnobView @JvmOverloads constructor(
         canvas.drawCircle(cx, cy, capRadius * 0.94f, paint)
         paint.style = Paint.Style.FILL
 
-        // Надпись VOLUME
+        textPaint.color = Color.parseColor("#EAE6DF")
         textPaint.textSize = capRadius * 0.31f
         textPaint.letterSpacing = 0.06f
         val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
@@ -123,7 +151,6 @@ class RetroKnobView @JvmOverloads constructor(
 
         canvas.restore()
 
-        // Неподвижная маркерная точка
         val markerRad = Math.toRadians(60.0)
         val mx = cx + (cos(markerRad) * (skirtRadius * 0.94f)).toFloat()
         val my = cy + (sin(markerRad) * (skirtRadius * 0.94f)).toFloat()
@@ -131,7 +158,72 @@ class RetroKnobView @JvmOverloads constructor(
         canvas.drawCircle(mx, my, 4f, paint)
     }
 
+    private fun drawHiFiSkin(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val outerRadius = min(cx, cy) * 0.92f
+        val knobRadius = outerRadius * 0.76f
+
+        paint.shader = null
+        paint.style = Paint.Style.FILL
+        paint.color = Color.parseColor("#CC14171C")
+        canvas.drawCircle(cx, cy, outerRadius, paint)
+
+        val totalTicks = 36
+        for (i in 0..totalTicks) {
+            val fraction = i.toFloat() / totalTicks
+            val angleRad = Math.toRadians(135.0 + fraction * 270.0)
+            tickPaint.color = if (fraction <= progress) Color.parseColor("#00E5FF") else Color.parseColor("#3A404A")
+            canvas.drawLine(
+                cx + (cos(angleRad) * (outerRadius * 0.84f)).toFloat(),
+                cy + (sin(angleRad) * (outerRadius * 0.84f)).toFloat(),
+                cx + (cos(angleRad) * (outerRadius * 0.94f)).toFloat(),
+                cy + (sin(angleRad) * (outerRadius * 0.94f)).toFloat(),
+                tickPaint
+            )
+        }
+
+        val colors = intArrayOf(
+            Color.parseColor("#4A5058"),
+            Color.parseColor("#A5ACB8"),
+            Color.parseColor("#353A40"),
+            Color.parseColor("#9299A6"),
+            Color.parseColor("#4A5058")
+        )
+        paint.shader = SweepGradient(cx, cy, colors, null)
+        canvas.drawCircle(cx, cy, knobRadius, paint)
+
+        paint.shader = null
+        paint.color = Color.parseColor("#181B20")
+        canvas.drawCircle(cx, cy, knobRadius * 0.62f, paint)
+
+        textPaint.color = Color.parseColor("#00E5FF")
+        textPaint.letterSpacing = 0f
+        textPaint.textSize = knobRadius * 0.36f
+        val textY = cy - (textPaint.descent() + textPaint.ascent()) / 2f
+        canvas.drawText("${(progress * 100).toInt()}", cx, textY, textPaint)
+
+        val currentAngleRad = Math.toRadians(135.0 + progress * 270.0)
+        ledPaint.strokeWidth = 8f
+        canvas.drawLine(
+            cx + (cos(currentAngleRad) * (knobRadius * 0.68f)).toFloat(),
+            cy + (sin(currentAngleRad) * (knobRadius * 0.68f)).toFloat(),
+            cx + (cos(currentAngleRad) * (knobRadius * 0.92f)).toFloat(),
+            cy + (sin(currentAngleRad) * (knobRadius * 0.92f)).toFloat(),
+            ledPaint
+        )
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        onInteraction?.invoke()
+
+        if (isDocked) {
+            if (event.action == MotionEvent.ACTION_UP) {
+                onUndockRequest?.invoke()
+            }
+            return true
+        }
+
         val cx = width / 2f
         val cy = height / 2f
         val dist = hypot(event.x - cx, event.y - cy)
